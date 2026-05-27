@@ -1,0 +1,30 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "company-intel-mcp"
+version = "0.1.0"
+description = "MCP server exposing company research tools: stock price, Wikipedia history, recent news, earnings history, and SEC 10-K risk factors."
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "Owen Cline", email = "owen@sleuthco.ai" }]
+dependencies = [
+    "yfinance>=0.2.40",
+    "wikipedia-api>=0.6.0",
+    "requests>=2.32",
+    "beautifulsoup4>=4.12",
+    "python-dotenv>=1.0",
+    "rich>=13.7",
+    "mcp>=1.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+company-intel = "company_intel.cli:main"
+company-intel-mcp = "company_intel.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/company_intel"]

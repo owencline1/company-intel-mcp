@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "company-intel": {
+      "command": "C:\\Users\\Owen Cline\\Documents\\company-intel-mcp\\.venv\\Scripts\\python.exe",
+      "args": ["-m", "company_intel.server"],
+      "env": {}
+    }
+  }
+}
