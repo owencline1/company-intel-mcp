@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+import requests
+
 from company_intel.tools.edgar import _extract_risk_factors, get_10k_risk_factors
 
 
@@ -178,3 +180,19 @@ def test_extractor_returns_none_when_too_short():
 
 def test_extractor_returns_none_when_pattern_missing():
     assert _extract_risk_factors("nothing relevant here") is None
+
+
+def test_timeout_is_classified_and_retried():
+    """A transient SEC timeout must (1) be retried once and (2) come back as a
+    classified TIMEOUT error — never as a silent 'no risk factors' result that
+    an agent could misread as 'this company discloses no risks'."""
+    session = MagicMock()
+    session.get.side_effect = requests.exceptions.Timeout("read timed out")
+    with patch("company_intel.tools.edgar._make_session", return_value=session), \
+         patch("company_intel.tools.edgar.time.sleep"):  # don't actually wait
+        result = get_10k_risk_factors("NVDA")
+
+    assert result["risk_factors"] is None
+    assert result["error"].startswith("TIMEOUT")
+    # Initial attempt + one retry == two calls.
+    assert session.get.call_count == 2

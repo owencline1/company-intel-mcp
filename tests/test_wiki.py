@@ -61,6 +61,24 @@ def test_summary_is_truncated_at_word_boundary():
     assert "wordword" not in result["summary"]
 
 
+def test_disambiguation_page_rejected_as_not_found():
+    """A disambiguation page exists() == True but is not a company. The tool
+    must report found=False with a helpful error rather than returning the
+    'X may refer to:' stub as a company summary."""
+    with patch(
+        "company_intel.tools.wiki.wikipediaapi.Wikipedia",
+        return_value=_wiki_with_page(
+            True, title="Block", summary="Block or blocked may refer to:"
+        ),
+    ):
+        result = get_company_history("Block")
+    assert result["found"] is False
+    assert result["summary"] is None
+    assert "disambiguation" in result["error"].lower()
+    # We still surface the title/url so the caller can investigate.
+    assert result["title"] == "Block"
+
+
 def test_short_summary_not_truncated():
     with patch(
         "company_intel.tools.wiki.wikipediaapi.Wikipedia",

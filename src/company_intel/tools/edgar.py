@@ -7,6 +7,7 @@ https://www.sec.gov/os/accessing-edgar-data
 from __future__ import annotations
 
 import re
+import time
 import requests
 from bs4 import BeautifulSoup
 
@@ -15,6 +16,12 @@ EDGAR_HEADERS = {"User-Agent": USER_AGENT}
 
 MAX_RISK_CHARS = 200_000
 
+# SEC EDGAR is a live network dependency and occasionally slow. A timeout is
+# transient (retry it), unlike "ticker not in EDGAR" (permanent). Retry once
+# with a short backoff before giving up.
+TIMEOUT_RETRIES = 1
+RETRY_BACKOFF_SEC = 1.0
+
 
 def _make_session() -> requests.Session:
     """One Session per call: keeps the UA in one place and pools the
@@ -22,6 +29,21 @@ def _make_session() -> requests.Session:
     s = requests.Session()
     s.headers.update(EDGAR_HEADERS)
     return s
+
+
+def _get(session: requests.Session, url: str, *, timeout: int) -> requests.Response:
+    """session.get with one retry on a transient timeout. Connection/read
+    timeouts to sec.gov are common and usually clear on a second try; a
+    genuine outage will still raise after the retry is exhausted."""
+    last_exc: Exception | None = None
+    for attempt in range(TIMEOUT_RETRIES + 1):
+        try:
+            return session.get(url, timeout=timeout)
+        except requests.exceptions.Timeout as exc:
+            last_exc = exc
+            if attempt < TIMEOUT_RETRIES:
+                time.sleep(RETRY_BACKOFF_SEC)
+    raise last_exc  # type: ignore[misc]
 
 
 def get_10k_risk_factors(ticker: str) -> dict:
@@ -70,12 +92,29 @@ def get_10k_risk_factors(ticker: str) -> dict:
             "url": url,
             "error": None,
         }
+    except requests.exceptions.Timeout:
+        # Classified so the agent knows this is transient (no data == network
+        # was slow), NOT "this company has no risk factors". Safe to retry.
+        return _empty(
+            ticker,
+            error=(
+                "TIMEOUT: SEC EDGAR did not respond in time after a retry. "
+                "This is transient — retry shortly. (Not a sign the filing "
+                "is missing.)"
+            ),
+        )
+    except requests.exceptions.ConnectionError:
+        return _empty(
+            ticker,
+            error="CONNECTION ERROR: could not reach SEC EDGAR. Check network and retry.",
+        )
     except Exception as exc:
         return _empty(ticker, error=str(exc))
 
 
 def _resolve_cik(ticker: str, session: requests.Session) -> tuple[str, str]:
-    resp = session.get(
+    resp = _get(
+        session,
         "https://www.sec.gov/files/company_tickers.json",
         timeout=15,
     )
@@ -88,7 +127,7 @@ def _resolve_cik(ticker: str, session: requests.Session) -> tuple[str, str]:
 
 def _find_latest_10k(cik: str, session: requests.Session) -> dict | None:
     url = f"https://data.sec.gov/submissions/CIK{cik.zfill(10)}.json"
-    resp = session.get(url, timeout=15)
+    resp = _get(session, url, timeout=15)
     resp.raise_for_status()
     recent = resp.json().get("filings", {}).get("recent", {})
 
@@ -108,7 +147,7 @@ def _download_filing_text(cik: str, filing: dict, session: requests.Session) -> 
     doc = filing["primary_doc"]
     url = f"https://www.sec.gov/Archives/edgar/data/{cik}/{acc_nodash}/{doc}"
 
-    resp = session.get(url, timeout=60)
+    resp = _get(session, url, timeout=60)
     resp.raise_for_status()
 
     if doc.lower().endswith((".htm", ".html")):
